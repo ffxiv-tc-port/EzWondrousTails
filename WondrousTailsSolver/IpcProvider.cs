@@ -9,8 +9,8 @@ namespace WondrousTailsSolver;
 /// </summary>
 /// <remarks>
 /// Endpoints run on the caller's thread, so they must stay pure. They may only touch the
-/// tables PerfectTails freezes in its constructor, never PerfectTails.GameState, which the
-/// framework thread rewrites every frame. No throttle and no framework gate is needed.
+/// tables PerfectTails freezes in its constructor, never game state. No throttle and no
+/// framework gate is needed.
 /// </remarks>
 internal sealed class IpcProvider : IDisposable {
     /// <summary>Bumped only when an existing endpoint's shape changes.</summary>

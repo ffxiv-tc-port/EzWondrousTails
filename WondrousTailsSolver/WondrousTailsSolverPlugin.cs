@@ -1,4 +1,5 @@
 ﻿using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
 using KamiToolKit;
 
 namespace WondrousTailsSolver;
@@ -6,7 +7,8 @@ namespace WondrousTailsSolver;
 public sealed class WondrousTailsSolverPlugin : IDalamudPlugin {
     private readonly IpcProvider ipcProvider;
 
-    public WondrousTailsSolverPlugin(IDalamudPluginInterface pluginInterface) {
+    public WondrousTailsSolverPlugin(IDalamudPluginInterface pluginInterface, IPluginLog log) {
+        System.Log = log;
         // Load the zh-TW store first: AddonWeeklyBingoController builds its probability
         // SeString during construction, so anything later would render English once.
         Localization.Init(pluginInterface.AssemblyLocation.DirectoryName);

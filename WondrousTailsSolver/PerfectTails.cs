@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Game.Text.SeStringHandling;
-using FFXIVClientStructs.FFXIV.Client.Game.UI;
 
 namespace WondrousTailsSolver;
 
@@ -35,12 +34,6 @@ public sealed partial class PerfectTails {
     private readonly FrozenDictionary<int, double[]> shuffleAverages;
 
     /// <summary>
-    /// The live board, rewritten every frame by the framework thread. Anything that can run
-    /// off that thread must take a mask parameter instead of reading this.
-    /// </summary>
-    public readonly bool[] GameState = new bool[16];
-    
-    /// <summary>
     /// Initializes a new instance of the <see cref="PerfectTails"/> class.
     /// </summary>
     /// <remarks>
@@ -56,8 +49,8 @@ public sealed partial class PerfectTails {
 
     private static double[] Error { get; } = [-1, -1, -1];
 
-    private double[] Solve(bool[] cells) {
-        var counts = this.Values(cells);
+    private double[] Solve(int mask) {
+        var counts = this.possibleBoards.GetValueOrDefault(mask);
 
         if (counts == null)
             return Error;
@@ -95,10 +88,6 @@ public sealed partial class PerfectTails {
 
     private double[] GetShuffleAverage(int stickersPlaced) {
         return this.shuffleAverages.GetValueOrDefault(stickersPlaced, Error);
-    }
-
-    private long[]? Values(bool[] cells) {
-        return this.possibleBoards.GetValueOrDefault(CellsToMask(cells));
     }
 
     private static long[] CalculateBoards(Dictionary<int, long[]> boards, int mask, int numStickers, int numRows, int numCols, int numDiags) {
@@ -192,18 +181,6 @@ public sealed partial class PerfectTails {
 /// Static calculations.
 /// </summary>
 public sealed partial class PerfectTails {
-    private static int CellsToMask(bool[] cells) {
-        var mask = 0;
-        for (var r = 0; r < 4; r++) {
-            for (var c = 0; c < 4; c++) {
-                if (cells[(r * 4) + c])
-                    mask = SetMaskBit(mask, r, c);
-            }
-        }
-
-        return mask;
-    }
-
     private static int GetMaskBit(int r, int c)
         => 1 << ((4 * r) + c);
 
@@ -239,12 +216,12 @@ public sealed partial class PerfectTails {
 /// <summary>
 /// Getting formatted results
 /// </summary>
-public sealed unsafe partial class PerfectTails {
-    public SeString SolveAndGetProbabilitySeString() {
-        var stickersPlaced = PlayerState.Instance()->WeeklyBingoNumPlacedStickers;
-
+public sealed partial class PerfectTails {
+    /// <param name="mask">Board mask, bit i = cell i (row-major, same layout as the IPC).</param>
+    /// <param name="stickersPlaced">Stickers on the board; the caller has checked it matches the mask.</param>
+    public SeString GetProbabilitySeString(int mask, int stickersPlaced) {
         // > 9 returns Error {-1,-1,-1} by the solver
-        var values = Solve(this.GameState);
+        var values = Solve(mask);
 
         double[]? samples = null;
         if (stickersPlaced is > 0 and <= MaxShuffleStickers)
