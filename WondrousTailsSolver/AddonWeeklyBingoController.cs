@@ -1,4 +1,5 @@
-﻿using System.Numerics;
+﻿using System;
+using System.Numerics;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
@@ -19,7 +20,13 @@ public unsafe class AddonWeeklyBingoController : AddonController<AddonWeeklyBing
     private const int BoardFunctionMissing = -2;
     private const int BoardCountMismatch = -3;
 
+    // Never returned by ReadBoard, so the first comparison after a reset always rebuilds.
+    private const int NoBoardShown = -1;
+
     private TextNode? probabilityTextNode;
+    private int shownBoard = NoBoardShown;
+    private byte[]? descriptionTextAfterTrim;
+    private ushort? originalDescriptionHeight;
     private bool descriptionNodeMissingLogged;
     private bool stickerFunctionMissingLogged;
     private bool countMismatchLoggedThisOpen;
@@ -34,6 +41,7 @@ public unsafe class AddonWeeklyBingoController : AddonController<AddonWeeklyBing
 
     private void AttachNodes(AddonWeeklyBingo* addon) {
         countMismatchLoggedThisOpen = false;
+        descriptionTextAfterTrim = null;
 
         var existingTextNode = addon->GetTextNodeById(DescriptionNodeId);
         if (existingTextNode is null) {
@@ -41,8 +49,14 @@ public unsafe class AddonWeeklyBingoController : AddonController<AddonWeeklyBing
             return;
         }
         
-        // Shrink existing node, the game doesn't need that space anyway.
-        existingTextNode->SetHeight((ushort)(existingTextNode->GetHeight() * 2.0f / 3.0f));
+        // Shrink existing node, the game doesn't need that space anyway. The original height is
+        // kept so detaching restores it exactly (scaling back by 3/2 loses a pixel to rounding).
+        var originalHeight = existingTextNode->GetHeight();
+        originalDescriptionHeight = originalHeight;
+        existingTextNode->SetHeight((ushort)(originalHeight * 2.0f / 3.0f));
+
+        // Read the board now: the first PostUpdate only rebuilds the text when the board changed.
+        shownBoard = ReadBoard();
 
         // Add new custom text node to ui
         probabilityTextNode = new TextNode {
@@ -56,51 +70,69 @@ public unsafe class AddonWeeklyBingoController : AddonController<AddonWeeklyBing
             LineSpacing = existingTextNode->LineSpacing,
             CharSpacing = existingTextNode->CharSpacing,
             TextFlags = TextFlags.MultiLine | (TextFlags)existingTextNode->TextFlags,
-            Text = BuildProbabilityText(ReadBoard()),
+            Text = BuildProbabilityText(shownBoard),
         };
 
         System.NativeController.AttachNode(probabilityTextNode, (AtkResNode*)existingTextNode, NodePosition.AfterTarget);
     }
     
+    /// <remarks>
+    /// Runs every frame while the journal is open, so the common path only compares: the
+    /// description is reparsed only when its bytes differ from what the last trim left behind
+    /// (the game may rewrite it at any time), and the chances text is rebuilt only when the
+    /// board changed.
+    /// </remarks>
     private void AddonRefresh(AddonWeeklyBingo* addon) {
-        if (probabilityTextNode is not null) {
-            var existingTextNode = addon->GetTextNodeById(DescriptionNodeId);
-            if (existingTextNode is null) {
-                LogDescriptionNodeMissing();
-                return;
-            }
-            var nodeText = SeString.Parse(existingTextNode->NodeText);
+        if (probabilityTextNode is null) return;
 
-            var lineBreakIndex = -1;
-            for (var index = 0; index < nodeText.Payloads.Count; index++)
-            {
-                if (index > 0)
-                {
-                    var previousPayload = nodeText.Payloads[index - 1];
-                    var payload = nodeText.Payloads[index];
-
-                    if (previousPayload.Type is PayloadType.NewLine && payload.Type is PayloadType.NewLine)
-                    {
-                        lineBreakIndex = index - 1;
-                        break;
-                    }
-                }
-            }
-
-            if (lineBreakIndex is not -1)
-            {
-                var newString = new SeStringBuilder();
-
-                for (var index = 0; index < lineBreakIndex; index++)
-                {
-                    newString.Add(nodeText.Payloads[index]);
-                }
-                // The native SetText reads up to a 0 byte; Encode() has none.
-                existingTextNode->SetText(newString.Build().EncodeWithNullTerminator());
-            }
-
-            probabilityTextNode.Text = BuildProbabilityText(ReadBoard());
+        var existingTextNode = addon->GetTextNodeById(DescriptionNodeId);
+        if (existingTextNode is null) {
+            LogDescriptionNodeMissing();
+            return;
         }
+
+        if (descriptionTextAfterTrim is null || !existingTextNode->NodeText.AsSpan().SequenceEqual(descriptionTextAfterTrim))
+            TrimDescription(existingTextNode);
+
+        var board = ReadBoard();
+        if (board == shownBoard) return;
+
+        shownBoard = board;
+        probabilityTextNode.Text = BuildProbabilityText(board);
+    }
+
+    private void TrimDescription(AtkTextNode* existingTextNode) {
+        var nodeText = SeString.Parse(existingTextNode->NodeText);
+
+        var lineBreakIndex = -1;
+        for (var index = 0; index < nodeText.Payloads.Count; index++)
+        {
+            if (index > 0)
+            {
+                var previousPayload = nodeText.Payloads[index - 1];
+                var payload = nodeText.Payloads[index];
+
+                if (previousPayload.Type is PayloadType.NewLine && payload.Type is PayloadType.NewLine)
+                {
+                    lineBreakIndex = index - 1;
+                    break;
+                }
+            }
+        }
+
+        if (lineBreakIndex is not -1)
+        {
+            var newString = new SeStringBuilder();
+
+            for (var index = 0; index < lineBreakIndex; index++)
+            {
+                newString.Add(nodeText.Payloads[index]);
+            }
+            // The native SetText reads up to a 0 byte; Encode() has none.
+            existingTextNode->SetText(newString.Build().EncodeWithNullTerminator());
+        }
+
+        descriptionTextAfterTrim = existingTextNode->NodeText.AsSpan().ToArray();
     }
 
     /// <summary>
@@ -167,10 +199,14 @@ public unsafe class AddonWeeklyBingoController : AddonController<AddonWeeklyBing
     }
     
     private void DetachNodes(AddonWeeklyBingo* addon) {
-        var existingTextNode = addon->GetTextNodeById(34);
-        if (existingTextNode is not null) {
-            existingTextNode->SetHeight((ushort)(existingTextNode->GetHeight() * 3.0f / 2.0f));
+        var existingTextNode = addon->GetTextNodeById(DescriptionNodeId);
+        if (existingTextNode is not null && originalDescriptionHeight is { } originalHeight) {
+            existingTextNode->SetHeight(originalHeight);
         }
+
+        originalDescriptionHeight = null;
+        shownBoard = NoBoardShown;
+        descriptionTextAfterTrim = null;
 
         System.NativeController.DetachNode(probabilityTextNode, () => {
             probabilityTextNode?.Dispose();
