@@ -82,7 +82,8 @@ public unsafe class AddonWeeklyBingoController : AddonController<AddonWeeklyBing
                 {
                     newString.Add(nodeText.Payloads[index]);
                 }
-                existingTextNode->SetText(newString.Encode());
+                // The native SetText reads up to a 0 byte; Encode() has none.
+                existingTextNode->SetText(newString.Build().EncodeWithNullTerminator());
             }
 
             probabilityTextNode.Text = System.PerfectTails.SolveAndGetProbabilitySeString();
