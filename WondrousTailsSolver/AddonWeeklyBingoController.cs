@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using System.Numerics;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Plugin;
@@ -30,6 +31,7 @@ public unsafe class AddonWeeklyBingoController : AddonController<AddonWeeklyBing
     private bool descriptionNodeMissingLogged;
     private bool stickerFunctionMissingLogged;
     private bool countMismatchLoggedThisOpen;
+    private bool descriptionLayoutLoggedThisOpen;
 
     public AddonWeeklyBingoController(IDalamudPluginInterface pluginInterface) : base(pluginInterface) {
         OnAttach += AttachNodes;
@@ -41,6 +43,7 @@ public unsafe class AddonWeeklyBingoController : AddonController<AddonWeeklyBing
 
     private void AttachNodes(AddonWeeklyBingo* addon) {
         countMismatchLoggedThisOpen = false;
+        descriptionLayoutLoggedThisOpen = false;
         descriptionTextAfterTrim = null;
 
         var existingTextNode = addon->GetTextNodeById(DescriptionNodeId);
@@ -118,6 +121,14 @@ public unsafe class AddonWeeklyBingoController : AddonController<AddonWeeklyBing
                     break;
                 }
             }
+        }
+
+        // Shape only, never the text: tells whether the double-newline cut works on this client.
+        if (!descriptionLayoutLoggedThisOpen && nodeText.Payloads.Count > 0) {
+            descriptionLayoutLoggedThisOpen = true;
+            var newLines = nodeText.Payloads.Count(p => p.Type is PayloadType.NewLine);
+            System.Log.Information($"天書說明文字：payload {nodeText.Payloads.Count} 個、換行 {newLines} 個、"
+                + (lineBreakIndex is -1 ? "沒有連續兩個換行（不剪字，可能與機率列重疊）。" : "有連續兩個換行（已剪字）。"));
         }
 
         if (lineBreakIndex is not -1)
